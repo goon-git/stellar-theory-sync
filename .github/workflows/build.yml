@@ -1,0 +1,150 @@
+name: Build and Release
+
+# Trigger: push a version tag like v1.0.0 or v1.2.3
+# To release: git tag v1.0.0 && git push origin v1.0.0
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+# Also allow manual runs from the GitHub Actions tab
+  workflow_dispatch:
+
+jobs:
+
+  # ── macOS build ─────────────────────────────────────────────────────────────
+  build-mac:
+    name: Build macOS
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg
+        run: brew install ffmpeg
+
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pyinstaller librosa scipy soundfile numpy pillow
+
+      - name: Build with PyInstaller
+        run: python -m PyInstaller stellar_sync.spec
+
+      - name: Ad-hoc code sign
+        run: codesign --force --deep --sign - "dist/Stellar Theory Sync.app"
+
+      - name: Package as DMG
+        run: |
+          hdiutil create \
+            -volname "Stellar Theory Sync" \
+            -srcfolder "dist/Stellar Theory Sync.app" \
+            -ov -format UDZO \
+            "StellarTheorySync-${{ github.ref_name }}-mac.dmg"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-dmg
+          path: "StellarTheorySync-${{ github.ref_name }}-mac.dmg"
+
+  # ── Windows build ────────────────────────────────────────────────────────────
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg
+        run: |
+          # Download ffmpeg from a reliable source and add to PATH
+          choco install ffmpeg -y
+          echo "C:\ProgramData\chocolatey\bin" >> $env:GITHUB_PATH
+
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade pip
+          pip install pyinstaller librosa scipy soundfile numpy pillow
+
+      - name: Build with PyInstaller
+        run: python -m PyInstaller stellar_sync_win.spec
+
+      - name: Package as zip
+        run: |
+          Compress-Archive `
+            -Path "dist\StellarTheorySync\*" `
+            -DestinationPath "StellarTheorySync-${{ github.ref_name }}-windows.zip" `
+            -Force
+
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: "StellarTheorySync-${{ github.ref_name }}-windows.zip"
+
+  # ── Create GitHub Release ────────────────────────────────────────────────────
+  release:
+    name: Create Release
+    needs: [build-mac, build-windows]
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write     # needed to create releases and upload assets
+
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mac-dmg
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Stellar Theory Sync ${{ github.ref_name }}"
+          body: |
+            ## Stellar Theory Audio Video Sync — ${{ github.ref_name }}
+
+            Automatically synchronize a mastered audio track with a recorded video.
+            No Python or ffmpeg installation required — everything is bundled.
+
+            ### Download
+
+            | Platform | File |
+            |---|---|
+            | **macOS** | `StellarTheorySync-${{ github.ref_name }}-mac.dmg` |
+            | **Windows** | `StellarTheorySync-${{ github.ref_name }}-windows.zip` |
+
+            ### macOS Installation
+            1. Download the `.dmg` file
+            2. Open it and drag **Stellar Theory Sync** to your Applications folder
+            3. Right-click the app → **Open** → **Open** (required the first time due to Gatekeeper)
+
+            ### Windows Installation
+            1. Download and unzip `StellarTheorySync-${{ github.ref_name }}-windows.zip`
+            2. Double-click `StellarTheorySync.exe` to launch
+
+            ### Source Code
+            See the `README.md` for full documentation, CLI usage, and build instructions.
+          files: |
+            StellarTheorySync-${{ github.ref_name }}-mac.dmg
+            StellarTheorySync-${{ github.ref_name }}-windows.zip
+          draft: false
+          prerelease: false
